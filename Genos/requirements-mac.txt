@@ -1,0 +1,31 @@
+# Genos 在 Mac（含 M 系列）上运行 Adaptation 服务所需依赖
+# 官方 requirements.txt 针对 Linux/CUDA（含 torch>=2.7.1 与 nvidia-*），Mac 上不可直接使用。
+# 本文件仅包含 Mac 可安装、且运行 Adaptation/genos_server.py 所需的包。
+
+# NumPy：PyTorch 2.2.x 在 Mac 上需配合 NumPy 1.x，否则会报 "compiled using NumPy 1.x cannot be run in NumPy 2.x"
+numpy>=1.24.4,<2.0.0
+
+# PyTorch：Mac 上从 PyPI 通常只有 2.2.x，满足运行即可
+torch>=2.0.0
+torchvision>=0.15.0
+torchaudio>=2.0.0
+
+# 模型加载与推理
+transformers>=4.52.4,<5.0.0
+accelerate>=1.7.0,<2.0.0
+safetensors>=0.5.3,<1.0.0
+tokenizers>=0.21.1,<1.0.0
+
+# Adaptation 服务：genos_server.py 使用 Sanic 提供 HTTP API
+sanic>=23.0.0
+
+# 可选：flash-attn 在 Mac 上不可用，不安装；genos_server 会回退到默认 attention
+# flash-attn 已省略
+
+# 常用工具
+tqdm>=4.66.4
+requests>=2.31.0
+huggingface-hub>=0.32.4
+
+# /variant_predict 使用参考基因组时需安装（可选）
+pyfaidx>=0.7.0

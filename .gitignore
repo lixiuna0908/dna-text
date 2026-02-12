@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+venv_genos/
+.env
+*.egg-info/
+.eggs/
+dist/
+build/
+
+# 大型数据文件
+*.fa
+*.fa.*
+*.fq
+*.fq.gz
+*.bam
+*.bai
+*.vcf
+*.vcf.gz
+*.safetensors
+
+# 数据目录
+li/
+chen/
+models/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# Git 备份
+.git.bak/
