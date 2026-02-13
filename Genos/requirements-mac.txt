@@ -1,31 +1,107 @@
-# Genos 在 Mac（含 M 系列）上运行 Adaptation 服务所需依赖
-# 官方 requirements.txt 针对 Linux/CUDA（含 torch>=2.7.1 与 nvidia-*），Mac 上不可直接使用。
-# 本文件仅包含 Mac 可安装、且运行 Adaptation/genos_server.py 所需的包。
+# Genos - MacBook M 系列芯片依赖
+# 用法: pip install -r requirements-mac.txt
+# 已移除 CUDA/NVIDIA 相关包，使用 PyTorch MPS (Metal) 加速
+#
+# 若遇 pkg_resources 错误，先安装: pip install setuptools
+# 若 Python 3.13 兼容性差，建议用 Python 3.11 创建虚拟环境
+#
+# 已移除的包（仅 CUDA 支持）:
+#   flash-attn, lightning-thunder, cuda-python, nvidia-*, nvidia-ml-py,
+#   bitsandbytes, deepspeed
+# 若需 Evo2 DNA 模型，请单独安装: pip install evo2
 
-# NumPy：PyTorch 2.2.x 在 Mac 上需配合 NumPy 1.x，否则会报 "compiled using NumPy 1.x cannot be run in NumPy 2.x"
-numpy>=1.24.4,<2.0.0
+# 构建基础（解决 pkg_resources 错误，需先安装）
+setuptools>=68.2.2,<69.0.0
+wheel>=0.43.0,<1.0.0
 
-# PyTorch：Mac 上从 PyPI 通常只有 2.2.x，满足运行即可
-torch>=2.0.0
-torchvision>=0.15.0
-torchaudio>=2.0.0
-
-# 模型加载与推理
+# 核心框架
+torch>=2.7.1,<2.8.0
+torchvision>=0.22.1,<0.23.0
+torchaudio>=2.7.1,<2.8.0
 transformers>=4.52.4,<5.0.0
 accelerate>=1.7.0,<2.0.0
 safetensors>=0.5.3,<1.0.0
 tokenizers>=0.21.1,<1.0.0
+sentencepiece>=0.2.0,<1.0.0
+tiktoken>=0.9.0,<1.0.0
+huggingface-hub>=0.32.4,<1.0.0
+einops>=0.8.0,<1.0.0
 
-# Adaptation 服务：genos_server.py 使用 Sanic 提供 HTTP API
-sanic>=23.0.0
+# 生物信息
+pyfaidx>=0.7.0,<1.0.0
+pyBigWig>=0.3.18,<1.0.0
+biopython>=1.81,<2.0.0
 
-# 可选：flash-attn 在 Mac 上不可用，不安装；genos_server 会回退到默认 attention
-# flash-attn 已省略
+# 科学计算
+numpy>=1.24.4,<2.0.0
+pandas>=2.2.1,<3.0.0
+scipy>=1.13.0,<2.0.0
+scikit-learn>=1.4.2,<2.0.0
 
-# 常用工具
-tqdm>=4.66.4
-requests>=2.31.0
-huggingface-hub>=0.32.4
+# 可视化
+matplotlib>=3.8.4,<4.0.0
+seaborn>=0.12.2,<1.0.0
+plotly>=5.17.0,<6.0.0
 
-# /variant_predict 使用参考基因组时需安装（可选）
-pyfaidx>=0.7.0
+# 训练相关（Lightning 支持 MPS）
+xgboost>=2.0.3,<3.0.0
+lightning-utilities>=0.11.2,<1.0.0
+pytorch-lightning>=2.5.0,<3.0.0
+datasets>=4.0.0
+peft>=0.16.0
+trl>=0.20.0
+tensorboard>=2.20.0
+
+# 数据存储
+pyarrow>=15.0.0
+zarr>=2.17.2,<3.0.0
+h5py>=3.9.0,<4.0.0
+
+# NLP
+spacy>=3.7.4,<4.0.0
+nltk>=3.9.1,<4.0.0
+
+# 网络与工具
+requests>=2.31.0,<3.0.0
+aiohttp>=3.9.5,<4.0.0
+urllib3>=2.0.7,<3.0.0
+python-dotenv>=1.0.0,<2.0.0
+pyyaml>=6.0.1,<7.0.0
+toml>=0.10.2,<1.0.0
+tqdm>=4.66.4,<5.0.0
+rich>=13.7.1,<14.0.0
+
+# 日志与实验
+wandb>=0.20.1,<1.0.0
+
+# 开发与测试
+pytest>=8.1.1,<9.0.0
+pytest-cov>=6.1.1,<7.0.0
+debugpy>=1.8.1,<2.0.0
+
+# Jupyter
+jupyter>=1.0.0,<2.0.0
+jupyterlab>=2.3.2,<3.0.0
+ipython>=8.21.0,<9.0.0
+notebook>=6.4.10,<7.0.0
+
+# 图像
+Pillow>=9.5.0,<10.0.0
+opencv-python>=4.7.0,<5.0.0
+
+# 系统
+psutil>=5.9.8,<6.0.0
+click>=8.1.7,<9.0.0
+typer>=0.9.4,<1.0.0
+gitpython>=3.1.44,<4.0.0
+filelock>=3.14.0,<4.0.0
+packaging>=24.0,<25.0.0
+setuptools>=68.2.2,<69.0.0
+wheel>=0.43.0,<1.0.0
+pip>=25.1.1,<26.0.0
+
+# Text-genome_model_fusion 疾病预测案例
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+pydantic>=2.0.0
+python-multipart>=0.0.6

@@ -178,6 +178,7 @@ class DNALLMFineTuner(pl.LightningModule):
         self.dna_embedding_layer = self.hparams.dna_embedding_layer
         self.return_answer_in_batch = self.hparams.return_answer_in_batch
         self.merge_val_test_set = self.hparams.merge_val_test_set
+        self.gradient_checkpointing = getattr(self.hparams, 'gradient_checkpointing', False)
         # Store dataset configuration
         self.dataset_type = self.hparams.dataset_type
         # Load model
@@ -261,6 +262,22 @@ class DNALLMFineTuner(pl.LightningModule):
             # Freeze text model parameters
             for param in self.text_model.parameters():
                 param.requires_grad = False
+        # Enable gradient checkpointing to reduce memory (trade compute for memory)
+        if self.gradient_checkpointing:
+            self.text_model.gradient_checkpointing_enable()
+            if hasattr(self.text_model, 'enable_input_require_grads'):
+                self.text_model.enable_input_require_grads()
+            # Disable KV cache during training to save memory
+            config = getattr(self.text_model, 'config', None) or getattr(
+                getattr(self.text_model, 'base_model', self.text_model), 'config', None
+            )
+            if config is not None:
+                config.use_cache = False
+            print("Gradient checkpointing enabled for text model (use_cache=False)")
+            # DNA 模型也启用 gradient checkpointing 以节省显存（推理时需存储激活用于 projection 反向传播）
+            if hasattr(self.dna_model, 'gradient_checkpointing_enable'):
+                self.dna_model.gradient_checkpointing_enable()
+                print("Gradient checkpointing enabled for DNA model")
         # Make projection layer trainable
         for param in self.dna_projection.parameters():
             param.requires_grad = True
@@ -384,7 +401,8 @@ class DNALLMFineTuner(pl.LightningModule):
 
                     # Clean up memory
                     del user_input, generation, ground_truth
-                    torch.cuda.empty_cache()
+                    if torch.cuda.is_available():
+                        torch.cuda.empty_cache()
                     gc.collect()
                 else:
                     print("No assistant marker found in the input sequence")
@@ -721,16 +739,15 @@ class DNALLMFineTuner(pl.LightningModule):
                     "pred_label": pred_label,
                     "contains_ground_truth": ground_truth.lower() in generation.lower()
                 })
-                torch.cuda.empty_cache()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
                 gc.collect()
         # Save generations to CSV
         model_name = self.hparams.text_model_name.split('/')[-1]
-        if self.hparams.ckpt_path:
-            csv_path = os.path.join(self.hparams.ckpt_path,
-                                    f"{time.strftime('%Y%m%d-%H%M%S')}-test_generations_{model_name}.csv")
-        else:
-            csv_path = os.path.join(self.hparams.checkpoint_dir,
-                                    f"{time.strftime('%Y%m%d-%H%M%S')}-test_generations_{model_name}.csv")
+        csv_dir = self.hparams.checkpoint_dir
+        if self.hparams.ckpt_path and os.path.isfile(self.hparams.ckpt_path):
+            csv_dir = os.path.dirname(self.hparams.ckpt_path)
+        csv_path = os.path.join(csv_dir, f"{time.strftime('%Y%m%d-%H%M%S')}-test_generations_{model_name}.csv")
         try:
             with open(csv_path, 'w', newline='', encoding='utf-8') as f:
                 if generations:
@@ -866,16 +883,15 @@ class DNALLMFineTuner(pl.LightningModule):
                     "pred_label": pred_label,
                     "contains_ground_truth": ground_truth.lower() in generation.lower()
                 })
-                torch.cuda.empty_cache()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
                 gc.collect()
         # Save generations to CSV
         model_name = self.hparams.text_model_name.split('/')[-1]
-        if self.hparams.ckpt_path:
-            csv_path = os.path.join(self.hparams.ckpt_path,
-                                    f"{time.strftime('%Y%m%d-%H%M%S')}-val_generations_{model_name}.csv")
-        else:
-            csv_path = os.path.join(self.hparams.checkpoint_dir,
-                                    f"{time.strftime('%Y%m%d-%H%M%S')}-val_generations_{model_name}.csv")
+        csv_dir = self.hparams.checkpoint_dir
+        if self.hparams.ckpt_path and os.path.isfile(self.hparams.ckpt_path):
+            csv_dir = os.path.dirname(self.hparams.ckpt_path)
+        csv_path = os.path.join(csv_dir, f"{time.strftime('%Y%m%d-%H%M%S')}-val_generations_{model_name}.csv")
         try:
             with open(csv_path, 'w', newline='', encoding='utf-8') as f:
                 if generations:
@@ -914,6 +930,15 @@ class DNALLMFineTuner(pl.LightningModule):
         }
 
 
+def _get_accelerator_config(args):
+    """根据 accelerator 参数确定 accelerator、strategy、precision（兼容 Apple M 系列 MPS）"""
+    acc = getattr(args, "accelerator", "auto")
+    if acc == "mps" or (acc == "auto" and not torch.cuda.is_available() and getattr(torch.backends.mps, "is_available", lambda: False)()):
+        # MPS 不支持 float64，16-mixed 的 GradScaler 会报错，改用 32 精度
+        return "mps", "auto", "32"
+    return "gpu", (args.strategy if args.strategy != "deepspeed_stage_2" else "ddp"), "bf16-mixed"
+
+
 def main(args: ArgumentParser):
     """
     Main function to run the DNA-Text fine-tuning process.
@@ -922,11 +947,16 @@ def main(args: ArgumentParser):
     """
     # Set random seed and environment variables
     pl.seed_everything(args.seed)
-    torch.cuda.empty_cache()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
     torch.set_float32_matmul_precision("medium")
     # Setup directories
-    run_name = f"{args.project_name}-{args.dataset_type}-{args.text_model_name.split('/')[-1]}" 
-    args.checkpoint_dir = f"{args.checkpoint_dir}/{run_name}-{time.strftime('%Y%m%d-%H%M%S')}"
+    run_name = f"{args.project_name}-{args.dataset_type}-{args.text_model_name.split('/')[-1]}"
+    if getattr(args, "test_only", False):
+        args.checkpoint_dir = getattr(args, "output_dir", None) or (os.path.dirname(args.ckpt_path) if args.ckpt_path else "checkpoints")
+        os.makedirs(args.checkpoint_dir, exist_ok=True)
+    else:
+        args.checkpoint_dir = f"{args.checkpoint_dir}/{run_name}-{time.strftime('%Y%m%d-%H%M%S')}"
     # Initialize model
     model = DNALLMFineTuner(args)
     # Setup callbacks
@@ -945,34 +975,38 @@ def main(args: ArgumentParser):
     
     logger = TensorBoardLogger(
         save_dir=args.log_dir,
-        name=args.project_name, 
-       
+        name=args.project_name,
     )
+    # 兼容 Apple M 系列 MPS：MPS 不支持 DeepSpeed，使用 auto 策略
+    acc, strategy, precision = _get_accelerator_config(args)
+    if strategy == "auto":
+        strategy_config = "auto"
+    elif args.strategy == "ddp":
+        strategy_config = "ddp"
+    else:
+        strategy_config = DeepSpeedStrategy(stage=2, offload_optimizer=False, allgather_bucket_size=5e8, reduce_bucket_size=5e8)
+    devices = 1 if acc == "mps" else args.num_gpus  # MPS 仅支持单设备
     # Initialize the PyTorch Lightning Trainer
     trainer = pl.Trainer(
         max_epochs=args.max_epochs,
-        accelerator="gpu",
-        devices=args.num_gpus,
-        strategy=(
-            "ddp"
-            if args.strategy == "ddp"
-            else DeepSpeedStrategy(stage=2, offload_optimizer=False, allgather_bucket_size=5e8, reduce_bucket_size=5e8)
-        ),
-        precision="bf16-mixed",
+        accelerator=acc,
+        devices=devices,
+        strategy=strategy_config,
+        precision=precision,
         callbacks=callbacks,
         logger=logger,
         deterministic=False,
-        enable_checkpointing=True,
+        enable_checkpointing=not getattr(args, "test_only", False),
         enable_progress_bar=True,
         enable_model_summary=True,
         log_every_n_steps=5,
         accumulate_grad_batches=args.gradient_accumulation_steps,
         gradient_clip_val=1.0,
-        # val_check_interval=1 / 3,
         check_val_every_n_epoch=2,
     )
     # Start the training process
-    trainer.fit(model, ckpt_path=args.ckpt_path)
+    if not getattr(args, "test_only", False):
+        trainer.fit(model, ckpt_path=args.ckpt_path)
     trainer.test(model, ckpt_path=args.ckpt_path if args.ckpt_path else "best")
 
 def str_to_bool(value):
@@ -1003,6 +1037,8 @@ if __name__ == "__main__":
     parser.add_argument("--learning_rate", type=float, default=5e-5)
     parser.add_argument("--weight_decay", type=float, default=0.01)
     parser.add_argument("--gradient_accumulation_steps", type=int, default=8)
+    parser.add_argument("--gradient_checkpointing", type=str_to_bool, default=False,
+                        help="启用梯度检查点以节省显存（用算力换内存）")
     parser.add_argument("--max_length_dna", type=int, default=1024)
     parser.add_argument("--max_length_text", type=int, default=1024)
     parser.add_argument("--truncate_dna_per_side", type=int, default=1024)
@@ -1019,6 +1055,12 @@ if __name__ == "__main__":
     parser.add_argument("--num_workers", type=int, default=4)
     parser.add_argument("--num_gpus", type=int, default=1)
     parser.add_argument("--strategy", type=str, default="ddp")
+    parser.add_argument("--accelerator", type=str, default="auto", choices=["auto", "gpu", "mps"],
+                        help="accelerator: auto(自动检测), gpu(CUDA), mps(Apple M系列)")
+    parser.add_argument("--test_only", type=str_to_bool, default=False,
+                        help="仅运行推理/测试，不训练")
+    parser.add_argument("--output_dir", type=str, default=None,
+                        help="推理时 CSV 输出目录，默认使用 checkpoint 所在目录")
     # Dataset configuration
     parser.add_argument("--dataset_type", type=str,
                         choices=["kegg", "variant_effect_coding", "variant_effect_non_snv", "kegg_hard"],

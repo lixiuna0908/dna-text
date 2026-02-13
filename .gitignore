@@ -6,6 +6,7 @@ __pycache__/
 .Python
 venv/
 venv_genos/
+venv_dna_text/
 .env
 *.egg-info/
 .eggs/
